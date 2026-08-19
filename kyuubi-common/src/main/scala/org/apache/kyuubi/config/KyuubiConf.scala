@@ -3642,13 +3642,109 @@ object KyuubiConf {
       .doc("Comma-separated list of Kyuubi service administrators. " +
         "We use this config to grant admin permission to any service accounts when " +
         s"security mechanism is enabled. Note, when ${AUTHENTICATION_METHOD.key} is " +
-        "configured to NOSASL or NONE, everyone is treated as administrator.")
+        "configured to NONE, everyone is treated as administrator. " +
+        "This list is unioned with `kyuubi.server.admin.users`. " +
+        "LDAP group membership is an additional source when " +
+        "`kyuubi.server.admin.ldap.enabled` is true.")
       .version("1.8.0")
       .audience(SERVER)
       .immutable
       .stringConf
       .toSet()
       .createWithDefault(Set.empty)
+
+  val SERVER_ADMIN_USERS: ConfigEntry[Set[String]] =
+    buildConf("kyuubi.server.admin.users")
+      .doc("Comma-separated list of usernames that are treated as Kyuubi service " +
+        "administrators. This is an additional explicit username source and is " +
+        s"unioned with ${SERVER_ADMINISTRATORS.key}. Existing deployments that only " +
+        s"set ${SERVER_ADMINISTRATORS.key} keep working unchanged.")
+      .version("1.13.0")
+      .audience(SERVER)
+      .immutable
+      .stringConf
+      .toSet()
+      .createWithDefault(Set.empty)
+
+  val SERVER_ADMIN_GROUPS: ConfigEntry[Set[String]] =
+    buildConf("kyuubi.server.admin.groups")
+      .doc("Comma-separated list of LDAP group names (short names, not full DNs) " +
+        "whose members are treated as Kyuubi service administrators. Group " +
+        "resolution is performed only when `kyuubi.server.admin.ldap.enabled` is true. " +
+        "LDAP lookup failures never grant admin access.")
+      .version("1.13.0")
+      .audience(SERVER)
+      .immutable
+      .stringConf
+      .toSet()
+      .createWithDefault(Set.empty)
+
+  val SERVER_ADMIN_LDAP_ENABLED: ConfigEntry[Boolean] =
+    buildConf("kyuubi.server.admin.ldap.enabled")
+      .doc("Whether to resolve administrator status from LDAP group membership. " +
+        "Disabled by default. When enabled, Kyuubi binds with the configured LDAP " +
+        "service account and checks whether the authenticated user belongs to any " +
+        s"group listed in ${SERVER_ADMIN_GROUPS.key}. Requires " +
+        s"${AUTHENTICATION_LDAP_URL.key} and typically " +
+        s"${AUTHENTICATION_LDAP_BIND_USER.key}/${AUTHENTICATION_LDAP_BIND_PASSWORD.key}.")
+      .version("1.13.0")
+      .audience(SERVER)
+      .immutable
+      .booleanConf
+      .createWithDefault(false)
+
+  val SERVER_ADMIN_LDAP_GROUP_SEARCH_BASE: OptionalConfigEntry[String] =
+    buildConf("kyuubi.server.admin.ldap.groupSearchBase")
+      .doc("LDAP search base used when resolving administrator groups, for example " +
+        "`ou=Groups,dc=apache,dc=org`. When unset, Kyuubi falls back to " +
+        s"${AUTHENTICATION_LDAP_GROUP_DN_PATTERN.key} or ${AUTHENTICATION_LDAP_BASE_DN.key}.")
+      .version("1.13.0")
+      .audience(SERVER)
+      .immutable
+      .stringConf
+      .createOptional
+
+  val SERVER_ADMIN_LDAP_GROUP_MEMBERSHIP_KEY: ConfigEntry[String] =
+    buildConf("kyuubi.server.admin.ldap.groupMembershipKey")
+      .doc("LDAP attribute on the group object that lists members when resolving " +
+        "administrator groups. Typical values: `member`, `uniqueMember`, `memberUid`.")
+      .version("1.13.0")
+      .audience(SERVER)
+      .immutable
+      .fallbackConf(AUTHENTICATION_LDAP_GROUP_MEMBERSHIP_KEY)
+
+  val SERVER_ADMIN_LDAP_GROUP_CLASS_KEY: ConfigEntry[String] =
+    buildConf("kyuubi.server.admin.ldap.groupClassKey")
+      .doc("LDAP objectClass of group entries when resolving administrator groups. " +
+        "Typical values: `groupOfNames`, `groupOfUniqueNames`, `group`, `posixGroup`.")
+      .version("1.13.0")
+      .audience(SERVER)
+      .immutable
+      .fallbackConf(AUTHENTICATION_LDAP_GROUP_CLASS_KEY)
+
+  val SERVER_ADMIN_LDAP_USER_MEMBERSHIP_KEY: ConfigEntry[Option[String]] =
+    buildConf("kyuubi.server.admin.ldap.userMembershipKey")
+      .doc("Optional LDAP attribute on the user object that lists groups the user " +
+        "belongs to (for example `memberOf` on Active Directory). When set, admin " +
+        "group checks use this user-centric membership model instead of searching " +
+        "group objects for member attributes.")
+      .version("1.13.0")
+      .audience(SERVER)
+      .immutable
+      .fallbackConf(AUTHENTICATION_LDAP_USER_MEMBERSHIP_KEY)
+
+  val SERVER_ADMIN_CACHE_TTL: ConfigEntry[Long] =
+    buildConf("kyuubi.server.admin.cache.ttl")
+      .doc("How long a resolved administrator decision (grant or deny, including " +
+        "fail-closed LDAP errors) is cached on this Kyuubi instance. The cache is " +
+        "not shared across HA instances. Explicit username admins skip the cache. " +
+        "LDAP group membership changes take effect after this TTL on subsequent " +
+        "authentications. Interactive Kyuubi sessions pin the decision at open.")
+      .version("1.13.0")
+      .audience(SERVER)
+      .immutable
+      .timeConf
+      .createWithDefaultString("PT5M")
 
   val OPERATION_SPARK_LISTENER_ENABLED: ConfigEntry[Boolean] =
     buildConf("kyuubi.operation.spark.listener.enabled")

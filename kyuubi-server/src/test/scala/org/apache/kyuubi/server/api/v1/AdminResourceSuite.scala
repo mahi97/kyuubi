@@ -166,6 +166,23 @@ class AdminResourceSuite extends KyuubiFunSuite with RestFrontendTestHelper {
     assert(sessions2.isEmpty)
   }
 
+  test("non-admin is denied listing and closing sessions") {
+    val handle = fe.be.openSession(
+      HIVE_CLI_SERVICE_PROTOCOL_V2,
+      "someone",
+      "123456",
+      "localhost",
+      Map.empty).identifier.toString
+    val list = webTarget.path("api/v1/admin/sessions").request()
+      .header(AUTHORIZATION_HEADER, HttpAuthUtils.basicAuthorizationHeader("admin002"))
+      .get()
+    assert(list.getStatus === 403)
+    val close = webTarget.path(s"api/v1/admin/sessions/$handle").request()
+      .header(AUTHORIZATION_HEADER, HttpAuthUtils.basicAuthorizationHeader("admin002"))
+      .delete()
+    assert(close.getStatus === 403)
+  }
+
   test("delete non-existent admin session returns 404") {
     val nonExistentSessionId = java.util.UUID.randomUUID().toString
     val response = webTarget.path(s"api/v1/admin/sessions/$nonExistentSessionId").request()

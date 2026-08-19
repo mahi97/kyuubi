@@ -39,7 +39,7 @@ import org.apache.kyuubi.server.api.v1.{ApiRootResource, DataAgentResource}
 import org.apache.kyuubi.server.http.authentication.{AuthenticationFilter, KyuubiHttpAuthenticationFactory}
 import org.apache.kyuubi.server.ui.{JettyServer, JettyUtils}
 import org.apache.kyuubi.service.{AbstractFrontendService, Serverable, Service, ServiceUtils}
-import org.apache.kyuubi.service.authentication.{AuthTypes, AuthUtils}
+import org.apache.kyuubi.service.authentication.{AdminPrivilegeResolver, AuthUtils}
 import org.apache.kyuubi.session.{KyuubiBatchSession, KyuubiSessionManager, SessionHandle}
 import org.apache.kyuubi.util.{JavaUtils, ThreadUtils}
 import org.apache.kyuubi.util.ThreadUtils.scheduleTolerableRunnableWithFixedDelay
@@ -82,17 +82,33 @@ class KyuubiRestFrontendService(override val serverable: Serverable)
 
   private lazy val port: Int = conf.get(FRONTEND_REST_BIND_PORT)
 
-  private[kyuubi] lazy val securityEnabled = {
-    val authTypes = conf.get(AUTHENTICATION_METHOD).map(AuthTypes.withName)
-    AuthUtils.kerberosEnabled(authTypes) ||
-    !AuthUtils.effectivePlainAuthType(authTypes).contains(AuthTypes.NONE)
+  private[kyuubi] lazy val securityEnabled: Boolean =
+    AdminPrivilegeResolver.isSecurityEnabled(conf)
+
+  private[kyuubi] def adminPrivilegeResolver: AdminPrivilegeResolver =
+    Option(sessionManager).flatMap(sm => Option(sm.adminPrivilegeResolver))
+      .getOrElse(AdminPrivilegeResolver(conf))
+
+  /**
+   * Whether `userName` is a super administrator.
+   *
+   * Resolution uses explicit usernames
+   * (`kyuubi.server.administrators` union `kyuubi.server.admin.users`),
+   * the process owner, and optional LDAP group membership. The HTTP
+   * authentication filter pins the decision for the current request;
+   * otherwise the shared resolver (and its per-instance cache) is used.
+   */
+  def isAdministrator(userName: String): Boolean = {
+    if (!securityEnabled) {
+      true
+    } else if (userName != null &&
+      userName == AuthenticationFilter.getUserName &&
+      AuthenticationFilter.getIsAdmin != null) {
+      AuthenticationFilter.getIsAdmin
+    } else {
+      adminPrivilegeResolver.isAdministrator(userName)
+    }
   }
-
-  private lazy val administrators: Set[String] =
-    conf.get(KyuubiConf.SERVER_ADMINISTRATORS) + Utils.currentUser
-
-  def isAdministrator(userName: String): Boolean =
-    if (securityEnabled) administrators.contains(userName) else true
 
   override def initialize(conf: KyuubiConf): Unit = synchronized {
     this.conf = conf

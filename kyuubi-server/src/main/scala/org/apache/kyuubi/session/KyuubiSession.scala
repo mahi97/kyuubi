@@ -20,6 +20,7 @@ import com.codahale.metrics.MetricRegistry
 
 import org.apache.kyuubi.config.KyuubiReservedKeys.{KYUUBI_SESSION_CONNECTION_URL_KEY, KYUUBI_SESSION_REAL_USER_KEY}
 import org.apache.kyuubi.events.{EventBus, KyuubiSessionEvent}
+import org.apache.kyuubi.service.authentication.AdminPrivilegeResolver
 import org.apache.kyuubi.metrics.MetricsConstants.{CONN_OPEN, CONN_TOTAL}
 import org.apache.kyuubi.metrics.MetricsSystem
 import org.apache.kyuubi.session.SessionType.SessionType
@@ -39,6 +40,15 @@ abstract class KyuubiSession(
   val connectionUrl = conf.getOrElse(KYUUBI_SESSION_CONNECTION_URL_KEY, "")
 
   val realUser = conf.getOrElse(KYUUBI_SESSION_REAL_USER_KEY, user)
+
+  /**
+   * Administrator privilege resolved when the session is first used and then
+   * pinned for the session lifetime. LDAP group membership changes after this
+   * session was opened do not affect this flag.
+   */
+  lazy val isAdmin: Boolean = Option(sessionManager.adminPrivilegeResolver)
+    .getOrElse(AdminPrivilegeResolver(sessionManager.getConf))
+    .isAdministrator(realUser)
 
   def getSessionEvent: Option[KyuubiSessionEvent]
 

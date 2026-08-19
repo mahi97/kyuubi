@@ -449,6 +449,15 @@ Gets the local log lines from this batch.
 
 ## Admin Resource
 
+Admin endpoints require the caller to be a Kyuubi super administrator.
+Administrator status is resolved at authentication time from
+`kyuubi.server.administrators`, `kyuubi.server.admin.users` and, when
+enabled, LDAP groups listed in `kyuubi.server.admin.groups`. See
+[Super Administrators](../../security/admin.md).
+
+Every admin action is written to the server event bus as a
+`KyuubiAdminAuditEvent` (actor, action, target, owner, timestamp, result).
+
 ### POST /admin/refresh/hadoop_conf
 
 Refresh the Hadoop configurations of the Kyuubi server.
@@ -481,6 +490,25 @@ Delete the specified engine.
 `proxyUser` is an alternative to `hive.server2.proxy.user`, and the current behavior is consistent with
 `hive.server2.proxy.user`. When both parameters are set, `proxyUser` takes precedence.
 
+### GET /admin/sessions
+
+List live sessions. Super admins see every user. Optional `users` and
+`sessionType` query parameters filter the result.
+
+### DELETE /admin/sessions/{sessionHandle}
+
+Close any live session. Returns 404 for an unknown handle.
+
+### GET /admin/operations
+
+List active operations across users. Optional `users`, `sessionHandle`
+and `sessionType` filters are supported.
+
+### DELETE /admin/operations/{operationHandle}
+
+Cancel and close an operation owned by any user. Returns 404 for an
+unknown handle.
+
 ### GET /admin/engine
 
 Get a list of satisfied engines.
@@ -494,6 +522,7 @@ Get a list of satisfied engines.
 | subdomain               | the engine subdomain          | String(optional) |
 | proxyUser               | the proxy user to impersonate | String(optional) |
 | hive.server2.proxy.user | the proxy user to impersonate | String(optional) |
+| allUsers                | when true, list engines of every user (super admin only) | Boolean(optional) |
 
 `proxyUser` is an alternative to hive.server2.proxy.user, and the current behavior is consistent with
 hive.server2.proxy.user. When both parameters are set, proxyUser takes precedence.

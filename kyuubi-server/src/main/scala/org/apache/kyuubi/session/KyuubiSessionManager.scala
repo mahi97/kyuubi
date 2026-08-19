@@ -36,6 +36,7 @@ import org.apache.kyuubi.metrics.MetricsConstants._
 import org.apache.kyuubi.metrics.MetricsSystem
 import org.apache.kyuubi.operation.{KyuubiOperationManager, OperationState}
 import org.apache.kyuubi.plugin.{GroupProvider, PluginLoader, SessionConfAdvisor}
+import org.apache.kyuubi.service.authentication.AdminPrivilegeResolver
 import org.apache.kyuubi.server.metadata.{MetadataManager, MetadataRequestsRetryRef}
 import org.apache.kyuubi.server.metadata.api.{Metadata, MetadataFilter}
 import org.apache.kyuubi.service.TempFileService
@@ -68,6 +69,8 @@ class KyuubiSessionManager private (name: String) extends SessionManager(name) {
 
   var engineStartupProcessSemaphore: Option[Semaphore] = None
 
+  @volatile private[kyuubi] var adminPrivilegeResolver: AdminPrivilegeResolver = _
+
   private val engineConnectionAliveChecker =
     ThreadUtils.newDaemonSingleThreadScheduledExecutor(s"$name-engine-alive-checker")
 
@@ -83,6 +86,7 @@ class KyuubiSessionManager private (name: String) extends SessionManager(name) {
     metadataManager.foreach(addService)
     initSessionLimiter(conf)
     initEngineStartupProcessSemaphore(conf)
+    adminPrivilegeResolver = AdminPrivilegeResolver(conf)
     super.initialize(conf)
   }
 

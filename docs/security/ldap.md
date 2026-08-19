@@ -58,3 +58,24 @@ kyuubi.authentication.ldap.customLDAPQuery=(&(objectClass=group)(objectClass=top
 
 Please refer to [Settings for LDAP authentication in Kyuubi](../configuration/settings.md#authentication)
 for all configurations.
+
+## LDAP Groups as Super Administrators
+
+LDAP can also grant Kyuubi super-admin privilege independently of login
+filters. Group resolution is disabled by default and uses a dedicated
+search so administrators can customize the group schema without changing
+how users authenticate.
+
+```properties
+kyuubi.server.admin.ldap.enabled=true
+kyuubi.server.admin.groups=kyuubi-admins
+kyuubi.server.admin.ldap.groupSearchBase=ou=Groups,dc=example,dc=com
+kyuubi.server.admin.ldap.groupClassKey=groupOfNames
+kyuubi.server.admin.ldap.groupMembershipKey=member
+```
+
+Bind credentials (`kyuubi.authentication.ldap.binddn` /
+`kyuubi.authentication.ldap.bindpw`) are required for this lookup.
+LDAP errors never grant admin access. See
+[Super Administrators](admin.md) for resolution order, caching, HA
+behavior, dashboard usage and audit logging.

@@ -42,5 +42,6 @@ The related configurations can be found at `Authentication Configurations`_
     ldap
     jdbc
     ../extensions/server/authentication
+    Super Administrators <admin>
 
 .. _Authentication Configurations: ../configuration/settings.html#authentication

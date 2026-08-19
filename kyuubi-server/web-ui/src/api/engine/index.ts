@@ -22,7 +22,10 @@ export function getAllEngines(params: IEngineSearch) {
   return request({
     url: 'api/v1/admin/engine',
     method: 'get',
-    params
+    params: {
+      ...params,
+      allUsers: !params['hive.server2.proxy.user']
+    }
   })
 }
 

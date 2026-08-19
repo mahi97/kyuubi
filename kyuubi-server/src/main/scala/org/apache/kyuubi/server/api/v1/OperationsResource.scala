@@ -29,8 +29,10 @@ import io.swagger.v3.oas.annotations.tags.Tag
 
 import org.apache.kyuubi.{KyuubiSQLException, Logging}
 import org.apache.kyuubi.client.api.v1.dto._
+import org.apache.kyuubi.events.KyuubiAdminAuditEvent
 import org.apache.kyuubi.jdbc.hive.cli.{ColumnBasedSet, RowBasedSet, RowSetFactory}
-import org.apache.kyuubi.operation.{FetchOrientation, KyuubiOperation, OperationHandle}
+import org.apache.kyuubi.operation.{FetchOrientation, KyuubiOperation, Operation, OperationHandle}
+import org.apache.kyuubi.server.admin.AdminAuditLogger
 import org.apache.kyuubi.server.api.{ApiRequestContext, ApiUtils}
 import org.apache.kyuubi.shaded.hive.service.rpc.thrift._
 
@@ -54,8 +56,10 @@ private[v1] class OperationsResource extends ApiRequestContext with Logging {
     try {
       val opHandle = OperationHandle(operationHandleStr)
       val operation = fe.be.sessionManager.operationManager.getOperation(opHandle)
+      authorizeOperationAccess(operation, "GET_OPERATION", operationHandleStr)
       ApiUtils.operationEvent(operation.asInstanceOf[KyuubiOperation])
     } catch {
+      case e: ForbiddenException => throw e
       case NonFatal(e) =>
         val errorMsg = "Error getting an operation event"
         throw new NotFoundException(logAndRefineErrorMsg(errorMsg, e))
@@ -74,13 +78,29 @@ private[v1] class OperationsResource extends ApiRequestContext with Logging {
       @PathParam("operationHandle") operationHandleStr: String): Response = {
     try {
       val operationHandle = OperationHandle(operationHandleStr)
-      request.getAction.toLowerCase() match {
+      val operation = fe.be.sessionManager.operationManager.getOperation(operationHandle)
+      val action = request.getAction.toLowerCase()
+      val auditAction = action.toUpperCase + "_OPERATION"
+      authorizeOperationAccess(operation, auditAction, operationHandleStr)
+      action match {
         case "cancel" => fe.be.cancelOperation(operationHandle)
         case "close" => fe.be.closeOperation(operationHandle)
         case _ => throw KyuubiSQLException(s"Invalid action ${request.getAction}")
       }
+      val owner = operation.getSession.user
+      if (fe.isAdministrator(fe.getRealUser()) && owner != fe.getRealUser()) {
+        AdminAuditLogger.audit(
+          user = fe.getRealUser(),
+          action = auditAction,
+          resourceType = "OPERATION",
+          resourceId = operationHandleStr,
+          targetOwner = owner,
+          ipAddress = fe.getIpAddress,
+          result = KyuubiAdminAuditEvent.SUCCESS)
+      }
       Response.ok().build()
     } catch {
+      case e: ForbiddenException => throw e
       case NonFatal(e) =>
         val errorMsg =
           s"Error applying ${request.getAction} for operation handle $operationHandleStr"
@@ -101,6 +121,8 @@ private[v1] class OperationsResource extends ApiRequestContext with Logging {
       @PathParam("operationHandle") operationHandleStr: String): ResultSetMetaData = {
     try {
       val operationHandle = OperationHandle(operationHandleStr)
+      val operation = fe.be.sessionManager.operationManager.getOperation(operationHandle)
+      authorizeOperationAccess(operation, "GET_OPERATION_METADATA", operationHandleStr)
       new ResultSetMetaData(
         fe.be.getResultSetMetadata(operationHandle).getSchema.getColumns.asScala.map(c => {
           val tPrimitiveTypeEntry = c.getTypeDesc.getTypes.get(0).getPrimitiveEntry
@@ -121,6 +143,7 @@ private[v1] class OperationsResource extends ApiRequestContext with Logging {
             c.getComment)
         }).asJava)
     } catch {
+      case e: ForbiddenException => throw e
       case NonFatal(e) =>
         val errorMsg = s"Error getting result set metadata for operation handle $operationHandleStr"
         throw new NotFoundException(logAndRefineErrorMsg(errorMsg, e))
@@ -145,8 +168,11 @@ private[v1] class OperationsResource extends ApiRequestContext with Logging {
       if (fetchOrientation != "FETCH_NEXT" && fetchOrientation != "FETCH_FIRST") {
         throw new BadRequestException(s"$fetchOrientation in operation log is not supported")
       }
+      val operationHandle = OperationHandle(operationHandleStr)
+      val operation = fe.be.sessionManager.operationManager.getOperation(operationHandle)
+      authorizeOperationAccess(operation, "GET_OPERATION_LOG", operationHandleStr)
       val fetchResultsResp = fe.be.sessionManager.operationManager.getOperationLogRowSet(
-        OperationHandle(operationHandleStr),
+        operationHandle,
         FetchOrientation.withName(fetchOrientation),
         maxRows)
       val rowSet = fetchResultsResp.getResults
@@ -158,6 +184,8 @@ private[v1] class OperationsResource extends ApiRequestContext with Logging {
       new OperationLog(logRowSet.asJava, logRowSet.size)
     } catch {
       case e: BadRequestException =>
+        throw e
+      case e: ForbiddenException =>
         throw e
       case NonFatal(e) =>
         val errorMsg = s"Error getting operation log for operation handle $operationHandleStr"
@@ -181,6 +209,8 @@ private[v1] class OperationsResource extends ApiRequestContext with Logging {
       fetchOrientation: String): ResultRowSet = {
     try {
       val operationHandle = OperationHandle(operationHandleStr)
+      val operation = fe.be.sessionManager.operationManager.getOperation(operationHandle)
+      authorizeOperationAccess(operation, "GET_OPERATION_ROWSET", operationHandleStr)
       val fetchResultsResp = fe.be.fetchResults(
         operationHandle,
         FetchOrientation.withName(fetchOrientation),
@@ -214,9 +244,23 @@ private[v1] class OperationsResource extends ApiRequestContext with Logging {
       case e: IllegalArgumentException =>
         error(e.getMessage, e)
         throw new BadRequestException(e.getMessage)
+      case e: ForbiddenException =>
+        throw e
       case NonFatal(e) =>
         val errorMsg = s"Error getting result row set for operation handle $operationHandleStr"
         throw new NotFoundException(logAndRefineErrorMsg(errorMsg, e))
+    }
+  }
+
+  private def authorizeOperationAccess(
+      operation: Operation,
+      action: String,
+      resourceId: String): Unit = {
+    val caller = fe.getRealUser()
+    val owner = operation.getSession.user
+    if (owner != caller && !fe.isAdministrator(caller)) {
+      throw new ForbiddenException(
+        s"$caller is not allowed to $action on operation $resourceId owned by $owner")
     }
   }
 }

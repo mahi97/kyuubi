@@ -34,7 +34,9 @@ import org.apache.kyuubi.client.api.v1.dto
 import org.apache.kyuubi.client.api.v1.dto._
 import org.apache.kyuubi.config.KyuubiConf.FRONTEND_REST_SESSION_LIST_LEGACY_MODE
 import org.apache.kyuubi.config.KyuubiReservedKeys._
+import org.apache.kyuubi.events.KyuubiAdminAuditEvent
 import org.apache.kyuubi.operation.{KyuubiOperation, OperationHandle}
+import org.apache.kyuubi.server.admin.AdminAuditLogger
 import org.apache.kyuubi.server.api.{ApiRequestContext, ApiUtils}
 import org.apache.kyuubi.session.{KyuubiSession, SessionHandle}
 import org.apache.kyuubi.shaded.hive.service.rpc.thrift.{TGetInfoType, TProtocolVersion}
@@ -58,8 +60,9 @@ private[v1] class SessionsResource extends ApiRequestContext with Logging {
   def sessions(): Seq[SessionData] = {
     val legacyMode = sessionManager.getConf.get(FRONTEND_REST_SESSION_LIST_LEGACY_MODE)
     val allSessions = sessionManager.allSessions()
+    val caller = fe.getRealUser()
     val filtered =
-      if (legacyMode) allSessions
+      if (legacyMode || (fe.securityEnabled && fe.isAdministrator(caller))) allSessions
       else {
         val userName = fe.getSessionUser(Map.empty[String, String])
         allSessions.filter(session => session.user == userName)
@@ -77,8 +80,11 @@ private[v1] class SessionsResource extends ApiRequestContext with Logging {
   @Path("{sessionHandle}")
   def sessionInfo(@PathParam("sessionHandle") sessionHandleStr: String): dto.KyuubiSessionEvent = {
     try {
-      ApiUtils.sessionEvent(sessionManager.getSession(sessionHandleStr).asInstanceOf[KyuubiSession])
+      val session = sessionManager.getSession(sessionHandleStr).asInstanceOf[KyuubiSession]
+      authorizeSessionAccess(session, "GET_SESSION", sessionHandleStr)
+      ApiUtils.sessionEvent(session)
     } catch {
+      case e: ForbiddenException => throw e
       case NonFatal(e) =>
         val errorMsg = s"Invalid $sessionHandleStr"
         throw new NotFoundException(logAndRefineErrorMsg(errorMsg, e))
@@ -167,8 +173,20 @@ private[v1] class SessionsResource extends ApiRequestContext with Logging {
     info(s"Received request of closing $sessionHandleStr")
     val sessionHandle = SessionHandle.fromUUID(sessionHandleStr)
     fe.be.sessionManager.getSessionOption(sessionHandle) match {
-      case Some(_) =>
+      case Some(session) =>
+        val kyuubiSession = session.asInstanceOf[KyuubiSession]
+        authorizeSessionAccess(kyuubiSession, "CLOSE_SESSION", sessionHandleStr)
         fe.be.closeSession(sessionHandle)
+        if (fe.isAdministrator(fe.getRealUser()) && kyuubiSession.user != fe.getRealUser()) {
+          AdminAuditLogger.audit(
+            user = fe.getRealUser(),
+            action = "CLOSE_SESSION",
+            resourceType = "SESSION",
+            resourceId = sessionHandleStr,
+            targetOwner = kyuubiSession.user,
+            ipAddress = fe.getIpAddress,
+            result = KyuubiAdminAuditEvent.SUCCESS)
+        }
         Response.ok().build()
       case None =>
         throw new NotFoundException(s"Invalid session handle: $sessionHandleStr")
@@ -415,6 +433,8 @@ private[v1] class SessionsResource extends ApiRequestContext with Logging {
   @Path("{sessionHandle}/operations")
   def getOperation(@PathParam("sessionHandle") sessionHandleStr: String): Seq[OperationData] = {
     try {
+      val session = sessionManager.getSession(sessionHandleStr).asInstanceOf[KyuubiSession]
+      authorizeSessionAccess(session, "LIST_SESSION_OPERATIONS", sessionHandleStr)
       fe.be.sessionManager.operationManager.allOperations().map { operation =>
         if (StringUtils.equalsIgnoreCase(
             operation.getSession.handle.identifier.toString,
@@ -423,9 +443,21 @@ private[v1] class SessionsResource extends ApiRequestContext with Logging {
         }
       }.toSeq.asInstanceOf[Seq[OperationData]]
     } catch {
+      case e: ForbiddenException => throw e
       case NonFatal(e) =>
         val errorMsg = "Error getting the list of all type operations belong to session"
         throw new NotFoundException(logAndRefineErrorMsg(errorMsg, e))
+    }
+  }
+
+  private def authorizeSessionAccess(
+      session: KyuubiSession,
+      action: String,
+      resourceId: String): Unit = {
+    val caller = fe.getRealUser()
+    if (session.user != caller && !fe.isAdministrator(caller)) {
+      throw new ForbiddenException(
+        s"$caller is not allowed to $action on session $resourceId owned by ${session.user}")
     }
   }
 }

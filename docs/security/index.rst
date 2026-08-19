@@ -23,6 +23,7 @@ Securing Kyuubi involves enabling authentication(authn), authorization(authz) an
 
     Authentication <authentication>
     Authorization <authorization/index>
+    Super Administrators <admin>
     kinit
     hadoop_credentials_manager
     internal_secure_access

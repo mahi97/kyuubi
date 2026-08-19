@@ -138,7 +138,7 @@
   const searchParam: IEngineSearch = reactive({
     type: 'SPARK_SQL',
     sharelevel: 'USER',
-    'hive.server2.proxy.user': 'anonymous'
+    'hive.server2.proxy.user': ''
   })
   const engineUIProxyConfig: IWebUIConfig = reactive({
     engineUIProxyEnabled: false

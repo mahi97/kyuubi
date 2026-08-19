@@ -29,6 +29,7 @@ import org.apache.kyuubi.config.KyuubiConf
 import org.apache.kyuubi.config.KyuubiConf.{AUTHENTICATION_METHOD, FRONTEND_PROXY_HTTP_CLIENT_IP_HEADER}
 import org.apache.kyuubi.server.http.util.HttpAuthUtils.AUTHORIZATION_HEADER
 import org.apache.kyuubi.service.authentication.{AuthTypes, InternalSecurityAccessor}
+import org.apache.kyuubi.service.authentication.AdminPrivilegeResolver
 import org.apache.kyuubi.service.authentication.AuthTypes.{CUSTOM, KERBEROS, NOSASL}
 
 class AuthenticationFilter(conf: KyuubiConf) extends Filter with Logging {
@@ -37,6 +38,9 @@ class AuthenticationFilter(conf: KyuubiConf) extends Filter with Logging {
 
   private[authentication] val authSchemeHandlers =
     new mutable.HashMap[AuthScheme, AuthenticationHandler]()
+
+  private lazy val adminPrivilegeResolver: AdminPrivilegeResolver =
+    AdminPrivilegeResolver(conf)
 
   private[authentication] def addAuthHandler(authHandler: AuthenticationHandler): Unit = {
     authHandler.init(conf)
@@ -133,6 +137,7 @@ class AuthenticationFilter(conf: KyuubiConf) extends Filter with Logging {
         val authUser = matchedHandler.authenticate(httpRequest, httpResponse)
         if (authUser != null) {
           HTTP_CLIENT_USER_NAME.set(authUser)
+          HTTP_CLIENT_IS_ADMIN.set(java.lang.Boolean.valueOf(resolveAdmin(authUser)))
           doFilter(filterChain, httpRequest, httpResponse)
         }
       }
@@ -145,9 +150,11 @@ class AuthenticationFilter(conf: KyuubiConf) extends Filter with Logging {
         HTTP_AUTH_TYPE.remove()
         HTTP_CLIENT_PROXY_USER_NAME.remove()
         HTTP_FORWARDED_ADDRESSES.remove()
+        HTTP_CLIENT_IS_ADMIN.remove()
         httpResponse.sendError(HttpServletResponse.SC_FORBIDDEN, e.getMessage)
     } finally {
       AuthenticationAuditLogger.audit(httpRequest, httpResponse)
+      HTTP_CLIENT_IS_ADMIN.remove()
     }
   }
 
@@ -168,6 +175,20 @@ class AuthenticationFilter(conf: KyuubiConf) extends Filter with Logging {
       request: HttpServletRequest,
       response: HttpServletResponse): Unit = {
     filterChain.doFilter(request, response)
+  }
+
+  /**
+   * Resolve admin privilege after authentication so the decision is pinned
+   * to this HTTP request. LDAP errors are fail-closed inside the resolver.
+   */
+  private def resolveAdmin(authUser: String): Boolean = {
+    try {
+      adminPrivilegeResolver.resolveAtAuthentication(authUser)
+    } catch {
+      case e: Exception =>
+        warn(s"Failed to resolve administrator status for $authUser; denying", e)
+        false
+    }
   }
 
   override def destroy(): Unit = {
@@ -197,6 +218,9 @@ object AuthenticationFilter {
   final val HTTP_FORWARDED_ADDRESSES = new ThreadLocal[List[String]] {
     override protected def initialValue: List[String] = List.empty
   }
+  final val HTTP_CLIENT_IS_ADMIN = new ThreadLocal[java.lang.Boolean]() {
+    override protected def initialValue(): java.lang.Boolean = null
+  }
 
   def getUserIpAddress: String = HTTP_CLIENT_IP_ADDRESS.get
 
@@ -209,4 +233,10 @@ object AuthenticationFilter {
   def getProxyUserName: String = HTTP_CLIENT_PROXY_USER_NAME.get
 
   def getAuthType: String = HTTP_AUTH_TYPE.get()
+
+  /**
+   * Administrator decision pinned at authentication time for this request.
+   * `null` means it has not been resolved yet.
+   */
+  def getIsAdmin: java.lang.Boolean = HTTP_CLIENT_IS_ADMIN.get()
 }
